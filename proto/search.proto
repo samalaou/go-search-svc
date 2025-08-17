@@ -1,0 +1,17 @@
+syntax = "proto3";
+package search.v1;
+option go_package = "github.com/samalaou/go-search-svc/proto;proto";
+
+message Item { string id = 1; string title = 2; repeated string tags = 3; }
+message GetItemRequest { string id = 1; }
+message GetItemResponse { Item item = 1; }
+message SearchRequest { string q = 1; }
+message SearchResponse { repeated Item items = 1; }
+message AddItemRequest { Item item = 1; }
+message AddItemResponse { Item item = 1; }
+
+service SearchService {
+  rpc GetItem (GetItemRequest) returns (GetItemResponse);
+  rpc Search (SearchRequest) returns (SearchResponse);
+  rpc AddItem (AddItemRequest) returns (AddItemResponse);
+}
