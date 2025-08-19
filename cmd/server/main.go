@@ -21,64 +21,77 @@ import (
 )
 
 func main() {
-	log, _ := telemetryLogger()
-	defer log.Sync()
+	logger, _ := newLogger()
+	defer logger.Sync()
 
 	telemetry.MustRegister()
 
-	seed := []search.Item{
-		{ID: "1", Title: "The Overstory", Tags: []string{"trees","novel"}},
-		{ID: "2", Title: "Plant Intelligence", Tags: []string{"plants","nonfiction"}},
-		{ID: "3", Title: "Mycelium Running", Tags: []string{"fungi","ecology"}},
+	// Seed data
+	items := []search.Item{
+		{ID: "1", Title: "The Overstory", Tags: []string{"trees", "novel"}},
+		{ID: "2", Title: "Plant Intelligence", Tags: []string{"plants", "nonfiction"}},
+		{ID: "3", Title: "Mycelium Running", Tags: []string{"fungi", "ecology"}},
 	}
-	store := storage.NewMemoryStore(seed)
-	svc := search.NewService(store)
-
-	httpSrv := httpapi.NewServer(svc, log)
-	grpcSrv := grpcapi.NewServer(svc, log)
+	store := storage.NewMemoryStore(items)
+	service := search.NewService(store)
 
 	httpAddr := getEnv("HTTP_ADDR", ":8080")
 	grpcAddr := getEnv("GRPC_ADDR", ":9090")
 
-	// Start HTTP
-	httpServer := &http.Server{Addr: httpAddr, Handler: httpSrv.Router()}
+	httpServer := &http.Server{
+		Addr:    httpAddr,
+		Handler: httpapi.NewServer(service, logger).Router(),
+	}
+
+	grpcServer := grpc.NewServer()
+	pb.RegisterSearchServiceServer(grpcServer, grpcapi.NewServer(service, logger))
+
+	// Start HTTP server
 	go func() {
-		log.Info("http server starting", zap.String("addr", httpAddr))
+		logger.Info("http server starting", zap.String("addr", httpAddr))
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatal("http server error", zap.Error(err))
+			logger.Error("http server error", zap.Error(err))
 		}
 	}()
 
-	// Start gRPC
-	lis, err := net.Listen("tcp", grpcAddr)
-	if err != nil { log.Fatal("grpc listen error", zap.Error(err)) }
-	gs := grpc.NewServer()
-	pb.RegisterSearchServiceServer(gs, grpcSrv)
+	// Start gRPC server
 	go func() {
-		log.Info("grpc server starting", zap.String("addr", grpcAddr))
-		if err := gs.Serve(lis); err != nil {
-			log.Fatal("grpc serve error", zap.Error(err))
+		listener, err := net.Listen("tcp", grpcAddr)
+		if err != nil {
+			logger.Fatal("grpc listen error", zap.Error(err))
+		}
+		logger.Info("grpc server starting", zap.String("addr", grpcAddr))
+		if err := grpcServer.Serve(listener); err != nil {
+			logger.Error("grpc serve error", zap.Error(err))
 		}
 	}()
 
-	// Graceful shutdown
+	// Wait for shutdown signal
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
-	log.Info("shutting down")
+
+	logger.Info("shutting down...")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = httpServer.Shutdown(ctx)
-	gs.GracefulStop()
-	log.Info("bye")
+
+	if err := httpServer.Shutdown(ctx); err != nil {
+		logger.Error("http shutdown error", zap.Error(err))
+	}
+	grpcServer.GracefulStop()
+	logger.Info("shutdown complete")
 }
 
-func getEnv(k, def string) string {
-	if v := os.Getenv(k); v != "" { return v }
+// --- helpers ---
+
+func getEnv(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
 	return def
 }
 
-func telemetryLogger() (*zap.Logger, error) {
+func newLogger() (*zap.Logger, error) {
 	cfg := zap.NewProductionConfig()
 	cfg.Encoding = "json"
 	cfg.OutputPaths = []string{"stdout"}
