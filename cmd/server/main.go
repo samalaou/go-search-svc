@@ -32,8 +32,16 @@ func main() {
 		{ID: "2", Title: "Plant Intelligence", Tags: []string{"plants", "nonfiction"}},
 		{ID: "3", Title: "Mycelium Running", Tags: []string{"fungi", "ecology"}},
 	}
-	store := storage.NewMemoryStore(items)
+
+	conn := getEnv("DATABASE_URL", "postgres://gosearch:gosearchpass@localhost:5432/gosearchdb?sslmode=disable")
+
+	store, err := storage.NewPostgresStore(conn)
+	if err != nil {
+		logger.Fatal("cannot connect to postgres", zap.Error(err))
+	}
+
 	service := search.NewService(store)
+
 
 	httpAddr := getEnv("HTTP_ADDR", ":8080")
 	grpcAddr := getEnv("GRPC_ADDR", ":9090")
